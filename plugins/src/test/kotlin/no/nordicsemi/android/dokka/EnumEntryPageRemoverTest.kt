@@ -34,11 +34,15 @@ package no.nordicsemi.android.dokka
 import org.jetbrains.dokka.DokkaSourceSetID
 import org.jetbrains.dokka.DokkaSourceSetImpl
 import org.jetbrains.dokka.links.DRI
-import org.jetbrains.dokka.model.Annotations
 import org.jetbrains.dokka.model.DEnum
 import org.jetbrains.dokka.model.DEnumEntry
+import org.jetbrains.dokka.model.DModule
+import org.jetbrains.dokka.model.DPackage
+import org.jetbrains.dokka.model.doc.CustomDocTag
+import org.jetbrains.dokka.model.doc.CustomTagWrapper
+import org.jetbrains.dokka.model.doc.DocumentationNode
+import org.jetbrains.dokka.model.doc.TagWrapper
 import org.jetbrains.dokka.model.properties.PropertyContainer
-import org.jetbrains.dokka.model.properties.plus
 import org.jetbrains.dokka.pages.ClasslikePageNode
 import org.jetbrains.dokka.pages.ContentKind
 import org.jetbrains.dokka.pages.ContentText
@@ -46,19 +50,18 @@ import org.jetbrains.dokka.pages.DCI
 import org.jetbrains.dokka.pages.ModulePageNode
 import org.jetbrains.dokka.pages.PageNode
 import org.jetbrains.dokka.pages.RootPageNode
+import org.jetbrains.dokka.plugability.DokkaContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 
 class EnumEntryPageRemoverTest {
 
     private val sourceSet = DokkaSourceSetImpl(sourceSetID = DokkaSourceSetID("test", "main"))
     private val content = ContentText("", DCI(emptySet(), ContentKind.Main), emptySet())
-
-    private fun annotation(packageName: String) = Annotations.Annotation(
-        dri = DRI(packageName = packageName, classNames = "HideEnumEntryPages"),
-        params = emptyMap()
-    )
 
     private fun entryPage(enum: String, name: String) = ClasslikePageNode(
         name = name,
@@ -88,41 +91,36 @@ class EnumEntryPageRemoverTest {
         children = emptyList()
     )
 
-    private fun enumPage(
+    private fun enumDocumentable(
         name: String,
-        entries: List<String>,
-        annotation: Annotations.Annotation? = null
-    ): ClasslikePageNode {
-        val extra = annotation?.let {
-            PropertyContainer.empty<DEnum>() + Annotations(mapOf(sourceSet to listOf(it)))
-        } ?: PropertyContainer.empty()
-        return ClasslikePageNode(
-            name = name,
-            content = content,
-            dri = setOf(DRI("test", name)),
-            documentables = listOf(
-                DEnum(
-                    dri = DRI("test", name),
-                    name = name,
-                    entries = emptyList(),
-                    documentation = emptyMap(),
-                    expectPresentInSet = null,
-                    sources = emptyMap(),
-                    functions = emptyList(),
-                    properties = emptyList(),
-                    classlikes = emptyList(),
-                    visibility = emptyMap(),
-                    companion = null,
-                    constructors = emptyList(),
-                    supertypes = emptyMap(),
-                    sourceSets = setOf(sourceSet),
-                    isExpectActual = false,
-                    extra = extra
-                )
-            ),
-            children = entries.map { entryPage(name, it) } + memberPage("describe")
-        )
-    }
+        tags: List<TagWrapper> = emptyList(),
+        marked: Boolean = false,
+    ) = DEnum(
+        dri = DRI("test", name),
+        name = name,
+        entries = emptyList(),
+        documentation = mapOf(sourceSet to DocumentationNode(tags)),
+        expectPresentInSet = null,
+        sources = emptyMap(),
+        functions = emptyList(),
+        properties = emptyList(),
+        classlikes = emptyList(),
+        visibility = emptyMap(),
+        companion = null,
+        constructors = emptyList(),
+        supertypes = emptyMap(),
+        sourceSets = setOf(sourceSet),
+        isExpectActual = false,
+        extra = if (marked) PropertyContainer.empty<DEnum>() + HideEntryPages else PropertyContainer.empty()
+    )
+
+    private fun enumPage(name: String, entries: List<String>, marked: Boolean = false) = ClasslikePageNode(
+        name = name,
+        content = content,
+        dri = setOf(DRI("test", name)),
+        documentables = listOf(enumDocumentable(name, marked = marked)),
+        children = entries.map { entryPage(name, it) } + memberPage("describe")
+    )
 
     private fun root(vararg enums: ClasslikePageNode): RootPageNode = ModulePageNode(
         name = "module",
@@ -133,25 +131,25 @@ class EnumEntryPageRemoverTest {
 
     private fun PageNode.childNames(enum: String) = children.single { it.name == enum }.children.map { it.name }
 
+    // ----- Page transformer -----
+
     @Test
-    fun `annotated enum has no entry pages`() {
-        val result = EnumEntryPageRemover(
-            root(enumPage("Hidden", listOf("A", "B"), annotation("no.nordicsemi.android.dokka")))
-        )
+    fun `marked enum has no entry pages`() {
+        val result = EnumEntryPageRemover(root(enumPage("Hidden", listOf("A", "B"), marked = true)))
         assertEquals(listOf("describe"), result.childNames("Hidden"))
     }
 
     @Test
-    fun `enum without the annotation keeps its entry pages`() {
+    fun `enum without the tag keeps its entry pages`() {
         val result = EnumEntryPageRemover(root(enumPage("Plain", listOf("A", "B"))))
         assertEquals(listOf("A", "B", "describe"), result.childNames("Plain"))
     }
 
     @Test
-    fun `only annotated enums are changed`() {
+    fun `only marked enums are changed`() {
         val result = EnumEntryPageRemover(
             root(
-                enumPage("Hidden", listOf("A"), annotation("no.nordicsemi.android.dokka")),
+                enumPage("Hidden", listOf("A"), marked = true),
                 enumPage("Plain", listOf("B", "C"))
             )
         )
@@ -160,16 +158,86 @@ class EnumEntryPageRemoverTest {
     }
 
     @Test
-    fun `annotation with the same name from another package is ignored`() {
-        val result = EnumEntryPageRemover(
-            root(enumPage("Other", listOf("A", "B"), annotation("other")))
-        )
-        assertEquals(listOf("A", "B", "describe"), result.childNames("Other"))
-    }
-
-    @Test
     fun `the result is still a root page`() {
         val result = EnumEntryPageRemover(root())
         assertTrue(result.children.isEmpty())
+    }
+
+    // ----- Documentable transformer -----
+
+    private val transformer = EnumTagTransformer(
+        Proxy.newProxyInstance(javaClass.classLoader, arrayOf(DokkaContext::class.java)) { _, _, _ -> null }
+            as DokkaContext
+    )
+
+    private fun tag(name: String) = CustomTagWrapper(CustomDocTag(emptyList(), name = "MARKDOWN"), name)
+
+    private fun module(vararg enums: DEnum) = DModule(
+        name = "module",
+        packages = listOf(
+            DPackage(
+                dri = DRI("test"),
+                functions = emptyList(),
+                properties = emptyList(),
+                classlikes = enums.toList(),
+                typealiases = emptyList(),
+                documentation = emptyMap(),
+                expectPresentInSet = null,
+                sourceSets = setOf(sourceSet),
+            )
+        ),
+        documentation = emptyMap(),
+        expectPresentInSet = null,
+        sourceSets = setOf(sourceSet),
+    )
+
+    private fun List<DModule>.enum(name: String) = single().packages.single().classlikes.single { it.name == name } as DEnum
+
+    private fun DEnum.tags() = documentation.getValue(sourceSet).children
+
+    @Test
+    fun `tag is replaced with the marker`() {
+        val result = transformer(listOf(module(enumDocumentable("Hidden", listOf(tag("hideEnumEntryPages"))))))
+            .enum("Hidden")
+        assertNotNull(result.extra[HideEntryPages])
+        assertTrue(result.tags().isEmpty())
+    }
+
+    @Test
+    fun `tag name is not case sensitive`() {
+        val result = transformer(listOf(module(enumDocumentable("Hidden", listOf(tag("HideEnumEntryPages"))))))
+            .enum("Hidden")
+        assertNotNull(result.extra[HideEntryPages])
+    }
+
+    @Test
+    fun `other tags are kept`() {
+        val other = tag("other")
+        val result = transformer(
+            listOf(module(enumDocumentable("Hidden", listOf(other, tag("hideEnumEntryPages")))))
+        ).enum("Hidden")
+        assertEquals(listOf<TagWrapper>(other), result.tags())
+    }
+
+    @Test
+    fun `enum without the tag is not changed`() {
+        val plain = enumDocumentable("Plain", listOf(tag("other")))
+        val result = transformer(listOf(module(plain))).enum("Plain")
+        assertNull(result.extra[HideEntryPages])
+        assertEquals(plain, result)
+    }
+
+    @Test
+    fun `only enums with the tag are marked`() {
+        val result = transformer(
+            listOf(
+                module(
+                    enumDocumentable("Hidden", listOf(tag("hideEnumEntryPages"))),
+                    enumDocumentable("Plain"),
+                )
+            )
+        )
+        assertNotNull(result.enum("Hidden").extra[HideEntryPages])
+        assertNull(result.enum("Plain").extra[HideEntryPages])
     }
 }

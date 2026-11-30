@@ -32,32 +32,56 @@
 package no.nordicsemi.android.dokka
 
 import org.jetbrains.dokka.base.DokkaBase
-import org.jetbrains.dokka.model.Annotations
+import org.jetbrains.dokka.base.transformers.documentables.DocumentableReplacerTransformer
+import org.jetbrains.dokka.model.DClasslike
 import org.jetbrains.dokka.model.DEnum
 import org.jetbrains.dokka.model.DEnumEntry
+import org.jetbrains.dokka.model.doc.CustomTagWrapper
+import org.jetbrains.dokka.model.doc.DocumentationNode
+import org.jetbrains.dokka.model.properties.ExtraProperty
+import org.jetbrains.dokka.model.properties.plus
 import org.jetbrains.dokka.pages.ClasslikePageNode
 import org.jetbrains.dokka.pages.PageNode
 import org.jetbrains.dokka.pages.RootPageNode
+import org.jetbrains.dokka.plugability.DokkaContext
 import org.jetbrains.dokka.plugability.DokkaPlugin
 import org.jetbrains.dokka.plugability.DokkaPluginApiPreview
 import org.jetbrains.dokka.plugability.PluginApiPreviewAcknowledgement
 import org.jetbrains.dokka.transformers.pages.PageTransformer
 
-private const val ANNOTATION_PACKAGE = "no.nordicsemi.android.dokka"
-private const val ANNOTATION_NAME = "HideEnumEntryPages"
+/** The name of the KDoc tag, without `@`. The name is case-insensitive. */
+internal const val HIDE_ENUM_ENTRY_PAGES_TAG = "hideEnumEntryPages"
 
 /**
  * Dokka plugin that stops a separate page from being generated for each entry of enum classes
- * annotated with [HideEnumEntryPages].
+ * which have the `@hideEnumEntryPages` KDoc tag.
+ *
+ * ```kotlin
+ * /**
+ *  * The permissions.
+ *  *
+ *  * @hideEnumEntryPages
+ *  */
+ * enum class Permission { ... }
+ * ```
  *
  * The entries are still listed in the "Entries" table of the enum class page, but are no longer
- * links to their own pages. Enums without the annotation are documented as usual.
+ * links to their own pages. The tag itself is not shown. Enums without the tag are documented as
+ * usual.
  *
- * This runs inside Dokka, not Gradle. It is added to the `dokkaPlugin` configuration by the
- * Nordic convention plugins.
+ * The tag is a part of the documentation, like `@hide`, so the project does not need any
+ * dependency. This runs inside Dokka, not Gradle. It is added to the `dokkaPlugin` configuration
+ * by the Nordic convention plugins.
  */
 class NoEnumEntryPagesPlugin : DokkaPlugin() {
 
+    /** Finds the tag and removes it from the documentation. */
+    @Suppress("unused")
+    val markEnumsWithTag by extending {
+        plugin<DokkaBase>().preMergeDocumentableTransformer providing ::EnumTagTransformer
+    }
+
+    /** Removes the pages of entries of the marked enums. */
     @Suppress("unused")
     val removeEnumEntryPages by extending {
         plugin<DokkaBase>().htmlPreprocessors with EnumEntryPageRemover
@@ -67,19 +91,46 @@ class NoEnumEntryPagesPlugin : DokkaPlugin() {
     override fun pluginApiPreviewAcknowledgement() = PluginApiPreviewAcknowledgement
 }
 
+/** Added to the enums which had the tag. */
+internal object HideEntryPages : ExtraProperty<DEnum>, ExtraProperty.Key<DEnum, HideEntryPages> {
+    override val key: ExtraProperty.Key<DEnum, *> = this
+}
+
+/**
+ * Replaces the tag with [HideEntryPages], so that the tag is not rendered on the page.
+ */
+internal class EnumTagTransformer(context: DokkaContext) : DocumentableReplacerTransformer(context) {
+
+    override fun processClassLike(classlike: DClasslike): AnyWithChanges<DClasslike> {
+        val (processed, changed) = super.processClassLike(classlike)
+        if (processed !is DEnum || !processed.hasTag()) {
+            return AnyWithChanges(processed, changed)
+        }
+        val documentation = processed.documentation.mapValues { (_, node) ->
+            DocumentationNode(node.children.filterNot { it.isTag() })
+        }
+        return AnyWithChanges(
+            target = processed.copy(documentation = documentation, extra = processed.extra + HideEntryPages),
+            changed = true,
+        )
+    }
+
+    private fun DEnum.hasTag() = documentation.values.any { node -> node.children.any { it.isTag() } }
+
+    private fun Any.isTag() = this is CustomTagWrapper && name.equals(HIDE_ENUM_ENTRY_PAGES_TAG, ignoreCase = true)
+}
+
 internal object EnumEntryPageRemover : PageTransformer {
 
     override fun invoke(input: RootPageNode): RootPageNode = input.strip() as RootPageNode
 
     private fun PageNode.strip(): PageNode {
-        val hideEntries = this is ClasslikePageNode && documentables.any { it.isAnnotated() }
+        val hideEntries = this is ClasslikePageNode && documentables.any { it.isMarked() }
         val kept = children
             .filterNot { hideEntries && it is ClasslikePageNode && it.documentables.firstOrNull() is DEnumEntry }
             .map { it.strip() }
         return modified(name = name, children = kept)
     }
 
-    private fun Any.isAnnotated() = this is DEnum && extra[Annotations]
-        ?.directAnnotations?.values?.flatten()
-        ?.any { it.dri.packageName == ANNOTATION_PACKAGE && it.dri.classNames == ANNOTATION_NAME } == true
+    private fun Any.isMarked() = this is DEnum && extra[HideEntryPages] != null
 }

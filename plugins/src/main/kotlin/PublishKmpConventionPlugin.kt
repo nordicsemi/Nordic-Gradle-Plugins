@@ -100,7 +100,7 @@ class PublishKmpConventionPlugin : Plugin<Project> {
 
             // Instead, configure Dokka to generate HTML docs for the module.
             dokka?.apply {
-                // Hide per-entry pages of enums annotated with @HideEnumEntryPages.
+                // Hide per-entry pages of enums with the @hideEnumEntryPages KDoc tag.
                 hideEnumEntryPages()
                 dokkaSourceSets.configureEach {
                     // Enable Android documentation links.

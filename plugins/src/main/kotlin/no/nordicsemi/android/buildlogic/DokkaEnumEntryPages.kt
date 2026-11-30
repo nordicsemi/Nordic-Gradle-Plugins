@@ -36,19 +36,16 @@ import org.gradle.api.Project
 import org.gradle.kotlin.dsl.dependencies
 
 /**
- * Registers the Dokka plugin that hides per-entry pages of enums annotated with
- * `@HideEnumEntryPages`, see [NoEnumEntryPagesPlugin].
+ * Registers the Dokka plugin that hides per-entry pages of enums which have the
+ * `@hideEnumEntryPages` KDoc tag, see [NoEnumEntryPagesPlugin].
  *
  * The Dokka plugin is shipped inside the Nordic Gradle plugins artifact, so it is added to the
- * `dokkaPlugin` configuration from the location it was loaded from.
+ * `dokkaPlugin` configuration from the location it was loaded from. The tag is a part of
+ * the documentation, so the project does not need any additional dependency.
  */
 fun Project.hideEnumEntryPages() {
     val location = NoEnumEntryPagesPlugin::class.java.protectionDomain.codeSource.location
     dependencies {
         add("dokkaPlugin", files(location))
-        // Not every project type has a top-level compileOnly (e.g. KMP uses source sets).
-        if (configurations.findByName("compileOnly") != null) {
-            add("compileOnly", files(location))
-        }
     }
 }
