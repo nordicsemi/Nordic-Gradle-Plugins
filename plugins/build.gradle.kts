@@ -67,12 +67,10 @@ dependencies {
     implementation(libs.jetbrains.compose.gradlePlugin)
     implementation(libs.dokka.gradlePlugin)
     implementation(libs.dokka.android.gradlePlugin)
-    // Needed to compile the Dokka plugin; at runtime Dokka provides them.
-    compileOnly(libs.dokka.core)
-    compileOnly(libs.dokka.base)
+    // Needed to compile the Dokka plugin (the model of dokka-core is its API); at runtime Dokka provides it.
+    compileOnly(libs.dokka.base.gradlePlugin)
 
-    testImplementation(libs.dokka.core)
-    testImplementation(libs.dokka.base)
+    testImplementation(libs.dokka.base.gradlePlugin)
     testImplementation(libs.junit4)
     implementation(libs.spdx.gradlePlugin)
 }
