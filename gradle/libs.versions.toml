@@ -1,8 +1,8 @@
 [versions]
 minSdk = "23"
 androidGradlePlugin = "9.5.3"
-kotlin = "2.4.21" # When changes, update also kotlinAndroid.kt
-ksp = "2.3.14"
+kotlin = "2.5.0" # When changes, update also kotlinAndroid.kt
+ksp = "2.3.15"
 androidxActivity = "1.13.0"
 androidxAnnotation = "1.11.0"
 androidxAppCompat = "1.8.0"
